@@ -45,6 +45,11 @@ library.
      then put the key in `.env`. For Anthropic, also set
      `llm.kind = "anthropic"`. Keys never go in `config.toml`, and the bots
      never log them.
+   - `MAPLE_BASE_URL` and `MAPLE_MODEL` override the URL and both models in
+     `config.toml` (through `base_url_env` and `*_model_env`). Remove them
+     from `.env` when you set those in `config.toml`, or your changes have
+     no effect. A bot can also have its own `fast_model` and `strong_model`
+     in its `[[bots]]` entry.
    - Set `fallback_model` to another model on the same endpoint, or remove
      it. Remove `fast_params` if your model does not accept
      `reasoning_effort`.
@@ -67,8 +72,26 @@ library.
    works because the server has `online-mode=false`.
 
 Logs are in color on the console and as plain text in `logs/all.log` and
-`logs/<bot>.log`. Each bot's memory is in `memory/<bot>/`. Use
-`git -C memory/Haley log -p` to read what Haley learned each night.
+`logs/<bot>.log`.
+
+Each bot's memory is a git repository in `memory/<bot>/`, made of Markdown
+files and Rhai scripts:
+
+```
+memory/Haley/
+├── working/              today's memory, lost on death
+│   ├── lessons.md        notes written after each finished goal
+│   └── skills/*.rhai     skills learned today
+└── long_term/            saved by sleeping
+    ├── rules.md          lasting rules distilled from lessons
+    ├── map.md            remembered places, such as the bed
+    ├── journal.md        one dream entry per night
+    └── skills/*.rhai     skills that proved useful
+memory/nightmares.md      every bot's deaths, shared by all bots
+```
+
+Use `git -C memory/Haley log -p` to read what Haley learned each night.
+`memory/` is git-ignored, so each world starts with new bots.
 
 ## The bots
 
