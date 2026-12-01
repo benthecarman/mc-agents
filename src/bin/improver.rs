@@ -1,4 +1,4 @@
-//! The improver: a second GDK agent that edits this crate to raise the
+//! The improver: a second oi-kit agent that edits this crate to raise the
 //! benchmark score.
 //!
 //!     MC_CONSOLE=fifo:/run/mc-agents-server.stdin cargo run --release --bin improver -- --generations 3
@@ -25,7 +25,7 @@ use anyhow::{bail, Context, Result};
 use mc_agents::{
     brain::{
         describe_event,
-        tools::{object_schema, GdkTools, ToolDef, ToolSet},
+        tools::{object_schema, OiKitTools, ToolDef, ToolSet},
         truncate, Llm, Tier, Turn,
     },
     config::Config,
@@ -112,7 +112,7 @@ async fn main() -> Result<()> {
                  Recent failures from the benchmark log:\n{failures}\n\n\
                  Make one focused improvement, then build, benchmark, and commit it or revert it."
             ),
-            tools: Arc::new(GdkTools::all(tools.clone())),
+            tools: Arc::new(OiKitTools::all(tools.clone())),
             tier: Tier::Strong,
             max_inferences: 40,
             stop_when: None,
@@ -160,7 +160,7 @@ async fn main() -> Result<()> {
 }
 
 const SYSTEM: &str = "\
-You improve mc-agents, a Rust crate of self-improving Minecraft bots built on goose's GDK and azalea. \
+You improve mc-agents, a Rust crate of self-improving Minecraft bots built on oi-kit and azalea. \
 A benchmark plays timed scenarios (gather logs, craft a table, craft a pickaxe, mine stone, sleep) \
 through the real agent loop and scores them: 100 per pass, up to 50 for speed, minus 2 per model call.
 

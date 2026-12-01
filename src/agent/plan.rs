@@ -1,6 +1,6 @@
 //! Plans and the planning turn.
 //!
-//! The model never drives the body step by step. In one GDK turn it may look
+//! The model never drives the body step by step. In one oi-kit turn it may look
 //! around and check the inventory (those tools run at once), then it must call
 //! `submit_plan` with a list of tool steps. Our `StopWhen` operation ends the
 //! turn as soon as a valid plan is in. The executor then runs the steps with

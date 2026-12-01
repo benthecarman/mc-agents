@@ -1,6 +1,6 @@
 //! The dream: consolidating working memory while the bot sleeps.
 //!
-//! One GDK turn (strong tier) reads everything the bot knows: saved and
+//! One oi-kit turn (strong tier) reads everything the bot knows: saved and
 //! unsaved skills with their code, rules, lessons, places, recent events and
 //! any nightmares (other bots' deaths). It must call `finish_dream` with the
 //! skills to keep in long-term memory (merged, fixed or as they are), the
@@ -19,7 +19,7 @@ use crate::{
     body::Body,
     brain::{
         describe_event,
-        tools::{GdkTools, ToolDef, ToolSet},
+        tools::{OiKitTools, ToolDef, ToolSet},
         truncate, Llm, Tier, Turn,
     },
     log::{self, Kind},
@@ -184,7 +184,7 @@ pub async fn dream(llm: &Llm, body: &Body, input: &DreamInput, max_inferences: u
             skills::API_DOCS
         ),
         user,
-        tools: Arc::new(GdkTools::all(set)),
+        tools: Arc::new(OiKitTools::all(set)),
         tier: Tier::Strong,
         max_inferences,
         stop_when: Some(Box::new(move |_| stop.lock().unwrap().is_some())),

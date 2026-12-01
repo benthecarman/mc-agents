@@ -1,6 +1,6 @@
 //! The core bot tools, registered once in a [`ToolSet`].
 //!
-//! The same set serves three callers: the GDK agent (tool calling), the plan
+//! The same set serves three callers: the oi-kit agent (tool calling), the plan
 //! executor, and the Rhai skill sandbox. Each tool is a thin JSON adapter over
 //! a [`Body`] method.
 

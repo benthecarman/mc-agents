@@ -60,7 +60,7 @@ optional = true
 default-features = false
 
 [dependencies.rsa]
-version = "0.10.0-rc.20"
+version = "0.10.0"
 
 [dependencies.serde]
 version = "1.0.228"

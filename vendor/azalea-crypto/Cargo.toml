@@ -55,7 +55,8 @@ features = ["sys_rng"]
 version = "0.10"
 
 [dependencies.rsa]
-version = "0.10.0-rc.20"
+version = "0.10.0"
+features = ["pkcs1v15"]
 
 [dependencies.rsa_public_encrypt_pkcs1]
 version = "0.4.0"

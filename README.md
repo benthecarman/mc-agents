@@ -3,10 +3,10 @@
 AI Minecraft bots that write their own skills, keep only what they save by
 sleeping, and forget what they did not save when they die.
 
-Built at a goose hackathon: 20 bots with their own personalities, plus Zeus,
-a god who runs the world. Each bot's brain is a
-[goose GDK](https://github.com/aaif-goose/goose) state machine used as a Rust
-library.
+Built at a Spiral hackathon: 20 bots with their own personalities, plus Zeus,
+a god who runs the world. Each bot's brain is an
+[oi-kit](https://github.com/aaif-goose/goose) (formerly goose GDK) state machine
+used as a Rust library.
 
 - **Talk to them in chat.** `Haley, make a wooden pickaxe` makes a plan and
   carries it out. `Haley, actually get dirt instead` interrupts her
@@ -24,9 +24,10 @@ library.
   races between the bots that he judges and rewards.
 
 - **Body:** [azalea](https://github.com/azalea-rs/azalea) 0.15.1 (Minecraft Java 1.21.11).
-- **Brain:** the [goose GDK](https://github.com/aaif-goose/goose) as a Rust library
-  (`goose-agent`, `goose-providers`). We assemble our own agent state machine and
-  run our own event loop around it. We do not use the goose CLI or desktop app.
+- **Brain:** [oi-kit](https://github.com/aaif-goose/goose) as a Rust library
+  (`oi-kit-agent`, `oi-kit-providers`). We assemble our own agent state machine
+  and run our own event loop around it. We do not use the goose CLI or desktop
+  app.
 - **Skills:** Rhai scripts that the bots write, test and register as new tools.
 - **Memory:** one git repository per bot. Sleeping commits; dying throws away
   everything that was not committed.
@@ -163,7 +164,7 @@ model-call budget as the other bots.
 ```
 azalea events ─► runtime ─► BotEvent queue ─► agent loop
                                                ├─ reflexes (no model): flee, fight back, escape water, eat
-                                               ├─ needs a thought? fast or strong model, one GDK turn
+                                               ├─ needs a thought? fast or strong model, one oi-kit turn
                                                │    tools: look_around, inventory, say,
                                                │           submit_plan / set_goal / keep_plan / learn_skill
                                                └─ executor runs the plan, step by step, on its own
@@ -224,19 +225,19 @@ azalea events ─► runtime ─► BotEvent queue ─► agent loop
   in-game day. A quarter of the budget is kept for chat and emergencies.
   `limits.inferences_per_turn` and `limits.turn_timeout_secs` cap each turn.
 
-## Built on the goose GDK
+## Built on oi-kit
 
-GDK gives you the agent loop as a state machine: an ordered list of steps,
+oi-kit gives you the agent loop as a state machine: an ordered list of steps,
 where each pass applies the first step that applies and then starts again
-from the top. Each bot runs one GDK turn per event, assembled in
+from the top. Each bot runs one oi-kit turn per event, assembled in
 `src/brain/mod.rs`:
 
 ```
 ToolOperation → SteerIn → StopWhen → TurnBudget → Inference
 ```
 
-- `ToolOperation` runs the bot's tools (`GdkTools` in `src/brain/tools.rs`
-  adapts our tool set to GDK's `ToolProvider`).
+- `ToolOperation` runs the bot's tools (`OiKitTools` in `src/brain/tools.rs`
+  adapts our tool set to oi-kit's `ToolProvider`).
 - `SteerIn` (ours) adds chat that arrives during the turn, after pending
   tool calls are answered. It also throws away a plan the model submitted
   before it saw the message, so the new message decides.
@@ -249,7 +250,7 @@ ToolOperation → SteerIn → StopWhen → TurnBudget → Inference
 Model settings go through `ModelConfig`: `reasoning_effort = "low"` on the
 fast tier took chat replies from 20–40 s to 1–2 s. If a turn's first model
 call fails, the turn is retried on `llm.fallback_model`. The dream, skill
-writer, reflection, god and improver are separate GDK turns with their own
+writer, reflection, god and improver are separate oi-kit turns with their own
 tools.
 
 ## Demo script
@@ -298,7 +299,7 @@ The report goes to `bench/results/latest.json`. The scenario coordinates are
 for the demo world, so change the `tp` commands to suit your world. The
 benchmark sets `difficulty peaceful` while it runs and `easy` after.
 
-The **improver** is a second GDK agent that edits this crate to raise the
+The **improver** is a second oi-kit agent that edits this crate to raise the
 score:
 
 ```sh

@@ -1,6 +1,6 @@
 //! Skill learning: write, run, verify against the world, retry.
 //!
-//! Each attempt is one GDK turn on the strong model. The writer must call
+//! Each attempt is one oi-kit turn on the strong model. The writer must call
 //! `submit_skill`; syntax errors and missing test arguments come back inside
 //! the same turn so it can fix them without spending an attempt. Then we run
 //! the skill in the sandbox for real and check the world: did the inventory
@@ -19,7 +19,7 @@ use crate::{
     body::{diff, Body},
     brain::{
         describe_event,
-        tools::{GdkTools, ToolDef, ToolSet},
+        tools::{OiKitTools, ToolDef, ToolSet},
         truncate, Llm, Tier, Turn,
     },
     log::{self, Kind},
@@ -232,7 +232,7 @@ impl Learner {
         let turn = Turn {
             system,
             user,
-            tools: Arc::new(GdkTools::all(set)),
+            tools: Arc::new(OiKitTools::all(set)),
             tier: Tier::Strong,
             max_inferences: self.inferences_per_turn,
             stop_when: Some(Box::new(move |_| stop.lock().unwrap().is_some())),
@@ -381,7 +381,7 @@ pub async fn reflect(
             results.join("\n"),
             body.snapshot()
         ),
-        tools: Arc::new(GdkTools::all(set)),
+        tools: Arc::new(OiKitTools::all(set)),
         tier: Tier::Fast,
         max_inferences: max_inferences.min(2),
         stop_when: Some(Box::new(move |_| !stop.lock().unwrap().is_empty())),

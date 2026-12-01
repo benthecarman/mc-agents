@@ -6,7 +6,7 @@
 //!   if reflex(event): act in plain Rust, report it, resume the plan
 //!   if !needs_thought(event): continue
 //!   ctx  = long-term memory + working memory + snapshot + stakes + event
-//!   plan = one GDK turn (fast or strong model)
+//!   plan = one oi-kit turn (fast or strong model)
 //!   executor.replace(plan)   // runs without the model; wakes us on done/failure
 //! }
 //! ```
@@ -40,7 +40,7 @@ use self::{
 };
 use crate::{
     body::{Body, TimeOfDay},
-    brain::{describe_event, tools::GdkTools, tools::ToolSet, truncate, Llm, Tier, Turn},
+    brain::{describe_event, tools::OiKitTools, tools::ToolSet, truncate, Llm, Tier, Turn},
     config::{BotConfig, Config},
     log::{self, Kind},
     memory::{DreamResult, Memory, Nightmares},
@@ -753,7 +753,7 @@ impl Agent {
         )
     }
 
-    /// One GDK turn in a background task. The result comes back as an event.
+    /// One oi-kit turn in a background task. The result comes back as an event.
     fn think(&mut self, event: String, tier: Tier, escalate: bool) {
         let chat = std::mem::take(&mut self.reply_due);
         let steer = self.steer.clone();
@@ -779,7 +779,7 @@ impl Agent {
         let turn = Turn {
             system: self.system_prompt(escalate),
             user: self.context(&event),
-            tools: Arc::new(GdkTools::all(set)),
+            tools: Arc::new(OiKitTools::all(set)),
             tier,
             max_inferences: self.config.limits.inferences_per_turn,
             stop_when: Some(Box::new(move |_| stop_decision.lock().unwrap().decided())),

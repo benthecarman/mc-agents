@@ -1,6 +1,6 @@
-//! A tool set the GDK agent advertises and dispatches.
+//! A tool set the oi-kit agent advertises and dispatches.
 //!
-//! Tools are plain async Rust closures over JSON. The same set backs the GDK
+//! Tools are plain async Rust closures over JSON. The same set backs the oi-kit
 //! agent (through [`ToolProvider`]) and, later, the Rhai skill sandbox. Tools
 //! can be added and removed while the bot runs, which is how learned skills
 //! appear as new tools and how forgotten ones disappear.
@@ -9,7 +9,7 @@ use std::{future::Future, pin::Pin, sync::Arc};
 
 use anyhow::Result;
 use async_trait::async_trait;
-use goose_agent::{operation::Emitter, tool::ToolProvider};
+use oi_kit_agent::{operation::Emitter, tool::ToolProvider};
 use rmcp::model::{CallToolRequestParams, CallToolResult, ContentBlock, ErrorData, JsonObject, Tool};
 use serde_json::{json, Value};
 use std::sync::RwLock;
@@ -120,14 +120,14 @@ impl ToolSet {
     }
 }
 
-/// Wraps a [`ToolSet`] so a GDK agent can advertise and call it. The filter
+/// Wraps a [`ToolSet`] so an oi-kit agent can advertise and call it. The filter
 /// picks which tools a given turn may see.
-pub struct GdkTools {
+pub struct OiKitTools {
     pub set: Arc<ToolSet>,
     pub filter: Box<dyn Fn(&str) -> bool + Send + Sync>,
 }
 
-impl GdkTools {
+impl OiKitTools {
     pub fn all(set: Arc<ToolSet>) -> Self {
         Self {
             set,
@@ -137,7 +137,7 @@ impl GdkTools {
 }
 
 #[async_trait]
-impl ToolProvider<TurnSession> for GdkTools {
+impl ToolProvider<TurnSession> for OiKitTools {
     async fn tools(&self, _session: &TurnSession) -> Result<Vec<Tool>> {
         Ok(self
             .set

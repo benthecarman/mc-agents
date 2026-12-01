@@ -1,5 +1,5 @@
 {
-  description = "AI-controlled Minecraft bots (azalea + goose GDK)";
+  description = "AI-controlled Minecraft bots (azalea + oi-kit)";
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";

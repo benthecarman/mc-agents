@@ -21,7 +21,7 @@ use crate::{
     body::Body,
     brain::{
         describe_event,
-        tools::{object_schema, GdkTools, ToolDef, ToolSet},
+        tools::{object_schema, OiKitTools, ToolDef, ToolSet},
         truncate, Llm, Tier, Turn,
     },
     config::{BotConfig, Config, Role},
@@ -249,7 +249,7 @@ fn think(
     let turn = Turn {
         system,
         user,
-        tools: Arc::new(GdkTools::all(tools)),
+        tools: Arc::new(OiKitTools::all(tools)),
         tier: Tier::Fast,
         max_inferences: config.limits.inferences_per_turn,
         stop_when: None,

@@ -1,6 +1,6 @@
-//! The bot brain, built on the goose GDK (`goose-agent` + `goose-providers`).
+//! The bot brain, built on oi-kit (`oi-kit-agent` + `oi-kit-providers`).
 //!
-//! The GDK gives us the agent loop as a state machine of steps. We assemble
+//! oi-kit gives us the agent loop as a state machine of steps. We assemble
 //! our own machine for each "thought":
 //!
 //! ```text
@@ -22,7 +22,7 @@ use std::sync::{Arc, Mutex};
 
 use anyhow::{bail, Result};
 use async_trait::async_trait;
-use goose_agent::{
+use oi_kit_agent::{
     events::AgentEvent,
     inference::{InferenceEffect, InferenceRequestPreparer, InferenceRunner, PreparedInferenceRequest},
     machine::{EffectHandler, MachineSession, SessionLoader, StateMachine, Step},
@@ -32,7 +32,7 @@ use goose_agent::{
     },
     tool::{ToolOperation, ToolProvider},
 };
-use goose_providers::{
+use oi_kit_providers::{
     anthropic::AnthropicProviderBuilder,
     api_client::{ApiClient, AuthMethod},
     base::Provider,
@@ -261,7 +261,7 @@ impl Llm {
                 .content
                 .iter()
                 .find_map(|c| match c {
-                    goose_provider_types::conversation::message::MessageContentBlock::Error(e) => Some(e.message.clone()),
+                    oi_kit_provider_types::conversation::message::MessageContentBlock::Error(e) => Some(e.message.clone()),
                     _ => None,
                 })
                 .unwrap_or_default();
@@ -320,14 +320,14 @@ impl TurnOutcome {
     pub fn tokens(&self) -> (i64, i64) {
         self.usage.iter().fold((0, 0), |(i, o), u| {
             (
-                i + u.usage.input_tokens.unwrap_or(0) as i64,
-                o + u.usage.output_tokens.unwrap_or(0) as i64,
+                i + u.usage.input_tokens.unwrap_or(0),
+                o + u.usage.output_tokens.unwrap_or(0),
             )
         })
     }
 }
 
-/// Renders a GDK event as one short log line, or `None` to skip it.
+/// Renders an oi-kit event as one short log line, or `None` to skip it.
 pub fn describe_event(event: &AgentEvent) -> Option<String> {
     let AgentEvent::Message(message) = event else {
         return None;
@@ -371,7 +371,7 @@ pub fn truncate(text: &str, max: usize) -> String {
 }
 
 // ---------------------------------------------------------------------------
-// The pieces the GDK state machine needs from us: a session type, a store
+// The pieces the oi-kit state machine needs from us: a session type, a store
 // that loads and persists it, an effect type, and a request preparer.
 // ---------------------------------------------------------------------------
 

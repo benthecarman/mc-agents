@@ -4,18 +4,18 @@ version = "0.1.0"
 edition = "2021"
 license = "MIT"
 repository = "https://github.com/benthecarman/mc-agents"
-description = "Self-improving Minecraft bots: azalea body, goose GDK brain, Rhai skills"
+description = "Self-improving Minecraft bots: azalea body, oi-kit brain, Rhai skills"
 default-run = "mc-agents"
 
 [dependencies]
 # Bot body. 0.15.1 is the release for Minecraft 1.21.11.
 azalea = "=0.15.1"
 
-# Bot brain: the goose GDK as a library. alpha APIs move, so pin exactly.
-goose-agent = "=0.1.0-alpha.13"
-goose-provider-types = "=0.1.0-alpha.13"
-goose-providers = { version = "=0.1.0-alpha.13", features = ["rustls-tls"] }
-rmcp = { version = "3.4.1", default-features = false, features = ["server", "schemars"] }
+# Bot brain: oi-kit (formerly goose GDK) as a library. alpha APIs move, so pin exactly.
+oi-kit-agent = "=0.1.0-alpha.16"
+oi-kit-provider-types = "=0.1.0-alpha.16"
+oi-kit-providers = { version = "=0.1.0-alpha.16", features = ["rustls-tls"] }
+rmcp = { version = "3.12.0", default-features = false, features = ["server", "schemars"] }
 
 anyhow = "1"
 async-trait = "0.1"
@@ -24,8 +24,8 @@ serde_json = "1"
 tokio = { version = "1", features = ["full"] }
 tokio-util = "0.7"
 tracing = "0.1"
-toml = "1.2.0"
-owo-colors = "4.4.0"
+toml = "1.2.3"
+owo-colors = "4.4.2"
 chrono = "0.4"
 azalea-inventory = "=0.15.1"
 rhai = { version = "1.27", features = ["sync", "serde"] }
@@ -37,10 +37,10 @@ opt-level = 1
 opt-level = 3
 
 # azalea-crypto 0.15.1 pins the release candidates rand_core =0.10.0-rc-5 and
-# rand 0.10.0-rc.7. goose needs the final rand 0.10 and uuid >= 1.23 (which
+# rand 0.10.0-rc.7. oi-kit needs the final rand 0.10 and uuid >= 1.23 (which
 # needs the final getrandom 0.4), and Cargo allows only one 0.10 rand_core.
 # vendor/azalea-crypto is the published 0.15.1 moved to the final rand,
-# rand_core, sha1 and sha2 releases and rsa 0.10.0-rc.20.
+# rand_core, rsa, sha1 and sha2 releases.
 [patch.crates-io]
 azalea-crypto = { path = "vendor/azalea-crypto" }
 azalea-auth = { path = "vendor/azalea-auth" }
