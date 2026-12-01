@@ -191,6 +191,8 @@ pub async fn dream(llm: &Llm, body: &Body, input: &DreamInput, max_inferences: u
     };
     let name = body.name.clone();
     let outcome = llm
+        .clone()
+        .without_extensions()
         .run_turn(turn, |e| {
             if let Some(line) = describe_event(e) {
                 log::log(&name, Kind::Llm, truncate(&line, 200));

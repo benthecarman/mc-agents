@@ -22,6 +22,24 @@ used as a Rust library.
   home at dusk or pushes on, and a bot may say no to you.
 - **Zeus.** Weather, time, lightning, teleports, gifts, mob spawns, and
   races between the bots that he judges and rewards.
+- **External MCP servers (`oi_kit_agent::mcp`).** Attach any stdio or
+  Streamable HTTP MCP server in `config.toml` (`[[mcp]]`). Ships with
+  `oracle-mcp` (zero-auth live weather, mempool.space Bitcoin stats, and web
+  fetch) so Zeus can match real-world weather or answer real-world questions.
+- **The Haunted Diary & Smart Signs.** In-world text generation with zero chat
+  spam: write in a Book & Quill named `"Tom's Diary"` (over RCON) to chat with a
+  persistent `oi-kit` session (`CompactionOperation` + MCP), or place `?` signs
+  for live-updating MCP tickers (`?btc`, `?weather Austin`, `?bots`), repeatable
+  bot/Zeus job signs with adjacent buttons, or 4-line Oracle replies.
+- **Zeus the Builder (`FinalOutputOperation`).** Ask Zeus (by voice or chat) to
+  build any structure in front of you (`build_structure`), then iterate in place
+  (`edit_structure`, e.g. *"make it bigger"* or *"make it blue"*). Uses a 3D
+  look-ray + 5×5 terrain/water survey and `oi-kit`'s JSON-Schema-enforced
+  `FinalOutputOperation` to materialize voxel blueprints live.
+- **Voice of God.** Open `http://127.0.0.1:8790` and speak decrees directly to
+  Zeus out loud. Works with any `[llm]` model via local Faster-Whisper + Kokoro
+  (`voice-server/server.py`) or browser speech, and supports `oi-kit-providers`'s
+  native `OpenAiLiveVoiceProvider` WebRTC mode when `OPENAI_API_KEY` is set.
 
 - **Body:** [azalea](https://github.com/azalea-rs/azalea) 0.15.1 (Minecraft Java 1.21.11).
 - **Brain:** [oi-kit](https://github.com/aaif-goose/goose) as a Rust library
@@ -63,7 +81,9 @@ used as a Rust library.
    you can type commands in its terminal as usual. `MC_CONSOLE` in `.env`
    gives the launcher, Zeus and the benchmark access to the server console
    through the pipe that `start.sh` creates.
-4. **Bots.** Start them with `cargo run --release`. Every bot in `config.toml`
+4. **Bots.** Build and start with `cargo build --release --bins && cargo run --release`
+   (building `--bins` ensures the bundled `oracle-mcp` stdio server sits next to
+   `mc-agents`). Every bot in `config.toml`
    joins. When `MC_CONSOLE` is set, the launcher first sets
    `players_sleeping_percentage 0` (one sleeping bot skips the night) and
    `keep_inventory false`, then shortens the day to `server.day_minutes`.
@@ -252,6 +272,38 @@ fast tier took chat replies from 20–40 s to 1–2 s. If a turn's first model
 call fails, the turn is retried on `llm.fallback_model`. The dream, skill
 writer, reflection, god and improver are separate oi-kit turns with their own
 tools.
+
+Beyond the worker loop, four launch-demo subsystems showcase more of `oi-kit`:
+
+- **MCP Extensions (`src/brain/mcp.rs`, `src/bin/oracle_mcp.rs`).**
+  `McpHub` wraps `oi_kit_agent::mcp::ExtensionManager` and attaches
+  `ExtensionOperation` to any agent matched by `[[mcp]]` `targets` in
+  `config.toml` (stdio or Streamable HTTP).
+- **Zeus the Builder (`src/architect.rs`, `src/agent/god.rs`).** A second
+  `oi-kit` `StateMachine` combining `ExitOnErrorOperation`,
+  `FinalOutputOperation`, `MaxTurnsOperation`, and `InferenceRunner`. Casts a 3D
+  look ray and batched 5×5 RCON terrain/water survey, validates 3D geometric
+  primitives (`fill`, `hollow`, `outline`, `set`, `cylinder`, `sphere`, `arch`)
+  against a strict JSON Schema, and persists the architect `Conversation` per
+  player for iterative follow-up edits (`edit_structure`).
+- **Haunted Diary & Smart Signs (`src/diary.rs`).** A persistent `oi-kit`
+  `StateMachine` combining `CompactionOperation` (`oi-kit-context-management`),
+  `ExitOnErrorOperation`, `ExtensionOperation` (MCP), `MaxTurnsOperation` (with
+  `moim_parts`), and `InferenceRunner`:
+  - **Book & Quill:** Ask `Zeus, give me the diary` (requires RCON). Write on a
+    page, click **Done**, wait for the chime, and reopen to read the diary's
+    reply (old pages clear while full history stays in the `oi-kit` session).
+  - **Native Wooden Signs + Buttons:** Place any sign starting with `?` for
+    live-updating MCP tickers (`?btc`, `?weather Austin`, `?bots`), repeatable
+    bot/Zeus job signs (`? Haley chop 8 logs`), or 4-line Oracle replies. Press
+    an adjacent button/lever (or right-click Done/Esc) to re-fire anytime. Run
+    `python3 scripts/build_cathedral.py` to build a demo cathedral with armed
+    button walls at spawn.
+- **Voice of God (`src/voice.rs`, `voice-server/server.py`).** Serves a hands-free
+  VAD + push-to-talk mic UI at `http://127.0.0.1:8790` (`voice.bind`), flashes
+  transcripts and Zeus's replies on the Minecraft action bar, and supports local
+  Faster-Whisper + Kokoro-82M (`uv run voice-server/server.py`), browser speech,
+  or `oi-kit-providers`'s native `OpenAiLiveVoiceProvider` WebRTC mode.
 
 ## Demo script
 

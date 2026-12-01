@@ -68,6 +68,41 @@ impl Console {
             }
         }
     }
+
+    /// Runs a batch of commands over a single RCON connection (or sequentially on FIFO).
+    /// Much faster than opening a new TCP socket per probe when surveying terrain.
+    pub async fn run_batch(&self, commands: &[String]) -> Result<Vec<String>> {
+        if commands.is_empty() {
+            return Ok(Vec::new());
+        }
+        match self {
+            Self::Fifo(_) => {
+                let mut out = Vec::with_capacity(commands.len());
+                for cmd in commands {
+                    out.push(self.run(cmd).await?);
+                }
+                Ok(out)
+            }
+            Self::Rcon { address, password } => {
+                let mut stream = TcpStream::connect(address)
+                    .await
+                    .with_context(|| format!("connecting to RCON at {address}"))?;
+                send_packet(&mut stream, 1, 3, password).await?;
+                let (id, _) = read_packet(&mut stream).await?;
+                if id == -1 {
+                    bail!("RCON password rejected");
+                }
+                let mut out = Vec::with_capacity(commands.len());
+                for (i, cmd) in commands.iter().enumerate() {
+                    let cmd = cmd.trim_start_matches('/');
+                    send_packet(&mut stream, (i + 2) as i32, 2, cmd).await?;
+                    let (_, body) = read_packet(&mut stream).await?;
+                    out.push(body);
+                }
+                Ok(out)
+            }
+        }
+    }
 }
 
 async fn send_packet(stream: &mut TcpStream, id: i32, kind: i32, body: &str) -> Result<()> {

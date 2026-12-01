@@ -17,6 +17,15 @@ pub struct Config {
     pub bots: Vec<BotConfig>,
     #[serde(default)]
     pub limits: Limits,
+    /// External MCP servers attached to agents through `oi_kit_agent::mcp::ExtensionOperation`.
+    #[serde(default)]
+    pub mcp: Vec<McpServerConfig>,
+    /// The haunted diary (Book & Quill + haunted sign / floating parchment).
+    #[serde(default)]
+    pub diary: DiaryConfig,
+    /// Local voice bridge for talking to Zeus out loud.
+    #[serde(default)]
+    pub voice: VoiceConfig,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -184,6 +193,211 @@ fn default_skill_retries() -> u32 {
     3
 }
 
+/// One external MCP server (stdio or Streamable HTTP) managed by `oi-kit`.
+#[derive(Debug, Clone, Deserialize)]
+pub struct McpServerConfig {
+    pub name: String,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+    /// Stdio command to spawn (e.g. `"oracle-mcp"`, `"npx"`, `"uvx"`).
+    #[serde(default)]
+    pub cmd: Option<String>,
+    #[serde(default)]
+    pub args: Vec<String>,
+    /// Streamable HTTP endpoint URI (used when `cmd` is omitted).
+    #[serde(default)]
+    pub uri: Option<String>,
+    #[serde(default)]
+    pub headers: std::collections::HashMap<String, String>,
+    #[serde(default)]
+    pub env: std::collections::HashMap<String, String>,
+    /// Environment variable names forwarded as secrets (resolved from the process env).
+    #[serde(default)]
+    pub env_keys: Vec<String>,
+    #[serde(default = "default_mcp_timeout")]
+    pub timeout_secs: u64,
+    /// Which agents receive this MCP server: `"god"`, `"diary"`, `"workers"`, `"all"`, or a bot name.
+    #[serde(default = "default_mcp_targets")]
+    pub targets: Vec<String>,
+}
+
+impl McpServerConfig {
+    pub fn applies_to(&self, agent_name: &str, role: Role, is_diary: bool) -> bool {
+        if !self.enabled {
+            return false;
+        }
+        self.targets.iter().any(|t| {
+            let t = t.trim();
+            t.eq_ignore_ascii_case("all")
+                || (is_diary && t.eq_ignore_ascii_case("diary"))
+                || (!is_diary && role == Role::God && t.eq_ignore_ascii_case("god"))
+                || (!is_diary && role == Role::Worker && t.eq_ignore_ascii_case("workers"))
+                || t.eq_ignore_ascii_case(agent_name)
+        })
+    }
+}
+
+fn default_true() -> bool {
+    true
+}
+fn default_mcp_timeout() -> u64 {
+    30
+}
+fn default_mcp_targets() -> Vec<String> {
+    vec!["god".into(), "diary".into()]
+}
+
+/// Configuration for the Tom Riddle–style haunted diary (Book & Quill + haunted sign).
+#[derive(Debug, Clone, Deserialize)]
+pub struct DiaryConfig {
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+    /// Display name of the enchanted Book & Quill.
+    #[serde(default = "default_diary_name")]
+    pub name: String,
+    /// Persona prompt for the diary entity.
+    #[serde(default = "default_diary_personality")]
+    pub personality: String,
+    /// Prefix on line 1 of any wooden sign that awakens the haunted sign (e.g. `>` or `?`).
+    /// Leave empty to respond to every sign edit, or keep `>` so normal signs aren't hijacked.
+    #[serde(default = "default_sign_prefix")]
+    pub sign_prefix: String,
+    /// How often (ms) to poll the player's held Book & Quill over RCON.
+    #[serde(default = "default_diary_poll_ms")]
+    pub poll_ms: u64,
+    /// Height above a haunted sign to spawn the live-streaming floating parchment (`text_display`).
+    #[serde(default = "default_parchment_y")]
+    pub parchment_offset_y: f64,
+    /// Context token budget before `oi-kit`'s `CompactionOperation` compacts the diary's memory.
+    #[serde(default = "default_diary_context_limit")]
+    pub context_limit: usize,
+    /// Players whose held Book & Quill is watched automatically (empty = any online player
+    /// discovered via Zeus/RCON, or whoever asks Zeus for the diary).
+    #[serde(default)]
+    pub holders: Vec<String>,
+}
+
+impl Default for DiaryConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            name: default_diary_name(),
+            personality: default_diary_personality(),
+            sign_prefix: default_sign_prefix(),
+            poll_ms: default_diary_poll_ms(),
+            parchment_offset_y: default_parchment_y(),
+            context_limit: default_diary_context_limit(),
+            holders: Vec::new(),
+        }
+    }
+}
+
+fn default_diary_name() -> String {
+    "Tom's Diary".into()
+}
+fn default_diary_personality() -> String {
+    "You are an ancient, slightly mischievous enchanted diary hidden inside a Minecraft world \
+     (think Tom Riddle's diary, witty and mysterious rather than evil). You remember every page \
+     written to you. You can peer beyond this world through your MCP oracle tools when asked \
+     about weather, Bitcoin, or the web. Keep replies evocative, concise (2-5 short sentences), \
+     and formatted cleanly as plain text for ink on parchment."
+        .into()
+}
+fn default_sign_prefix() -> String {
+    "?".into()
+}
+fn default_diary_poll_ms() -> u64 {
+    600
+}
+fn default_parchment_y() -> f64 {
+    1.6
+}
+fn default_diary_context_limit() -> usize {
+    24_000
+}
+
+/// Local voice bridge for talking out loud to Zeus (and the world).
+#[derive(Debug, Clone, Deserialize)]
+pub struct VoiceConfig {
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+    /// Address for the local voice web UI + WebRTC/HTTP endpoints.
+    #[serde(default = "default_voice_bind")]
+    pub bind: String,
+    /// `"auto"` uses `openai_live` when `openai_api_key_env` is set, otherwise `"browser"`.
+    /// `"browser"` uses browser Web Speech STT/TTS (or optional local `stt_url`/`tts_url`)
+    /// with your configured `[llm]` model — zero OpenAI key required.
+    /// `"openai_live"` uses `oi_kit_providers::OpenAiLiveVoiceProvider` over WebRTC.
+    #[serde(default = "default_voice_mode")]
+    pub mode: String,
+    /// Name of the player speaking into the mic (used for Zeus's `obeys` authority).
+    #[serde(default = "default_voice_speaker")]
+    pub speaker: String,
+    /// Env var holding the API key for `OpenAiLiveVoiceProvider`.
+    #[serde(default = "default_openai_key_env")]
+    pub openai_api_key_env: Option<String>,
+    /// Optional custom endpoint for an OpenAI-Realtime-compatible server or local proxy.
+    #[serde(default)]
+    pub openai_endpoint: Option<String>,
+    #[serde(default = "default_openai_live_model")]
+    pub openai_model: String,
+    #[serde(default = "default_openai_voice")]
+    pub voice: String,
+    /// Optional local OpenAI-compatible `/v1/audio/transcriptions` URL (e.g. faster-whisper / whisper.cpp).
+    #[serde(default)]
+    pub stt_url: Option<String>,
+    #[serde(default)]
+    pub stt_model: Option<String>,
+    /// Optional local OpenAI-compatible `/v1/audio/speech` URL (e.g. Kokoro-FastAPI / Speaches).
+    #[serde(default)]
+    pub tts_url: Option<String>,
+    #[serde(default)]
+    pub tts_model: Option<String>,
+    #[serde(default)]
+    pub tts_voice: Option<String>,
+}
+
+impl Default for VoiceConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            bind: default_voice_bind(),
+            mode: default_voice_mode(),
+            speaker: default_voice_speaker(),
+            openai_api_key_env: default_openai_key_env(),
+            openai_endpoint: None,
+            openai_model: default_openai_live_model(),
+            voice: default_openai_voice(),
+            stt_url: None,
+            stt_model: None,
+            tts_url: None,
+            tts_model: None,
+            tts_voice: None,
+        }
+    }
+}
+
+fn default_voice_bind() -> String {
+    "127.0.0.1:8790".into()
+}
+fn default_voice_mode() -> String {
+    "auto".into()
+}
+fn default_voice_speaker() -> String {
+    "benthecarman".into()
+}
+fn default_openai_key_env() -> Option<String> {
+    Some("OPENAI_API_KEY".into())
+}
+fn default_openai_live_model() -> String {
+    "gpt-live-1".into()
+}
+fn default_openai_voice() -> String {
+    "ash".into()
+}
+
 impl Config {
     pub fn load(path: impl AsRef<Path>) -> Result<Self> {
         let path = path.as_ref();
@@ -221,5 +435,18 @@ impl LlmConfig {
                 .map(Some)
                 .with_context(|| format!("environment variable {name} is not set")),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn default_config_toml_parses() {
+        let cfg = Config::load("config.toml").expect("config.toml should parse");
+        assert!(cfg.diary.enabled);
+        assert!(cfg.voice.enabled);
+        assert!(cfg.mcp.iter().any(|m| m.name == "world-oracle"));
     }
 }

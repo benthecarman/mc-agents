@@ -386,7 +386,7 @@ pub async fn reflect(
         max_inferences: max_inferences.min(2),
         stop_when: Some(Box::new(move |_| !stop.lock().unwrap().is_empty())),
     };
-    let (found, calls) = match llm.run_turn(turn, |_| {}).await {
+    let (found, calls) = match llm.clone().without_extensions().run_turn(turn, |_| {}).await {
         Ok(outcome) => (lessons.lock().unwrap().clone(), outcome.model_calls()),
         Err(e) => {
             log::log(&body.name, Kind::Fail, format!("reflection failed: {e:#}"));

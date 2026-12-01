@@ -1,10 +1,13 @@
 pub mod agent;
+pub mod architect;
 pub mod body;
 pub mod brain;
 pub mod config;
 pub mod console;
+pub mod diary;
 pub mod log;
 pub mod memory;
 pub mod runtime;
 pub mod skills;
 pub mod status;
+pub mod voice;

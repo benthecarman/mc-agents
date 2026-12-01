@@ -31,6 +31,10 @@ pub fn get(bot: &str) -> Option<Status> {
     BOARD.lock().unwrap().get(bot).cloned()
 }
 
+pub fn snapshot() -> HashMap<String, Status> {
+    BOARD.lock().unwrap().clone()
+}
+
 /// How many of `item` the counts hold. `log` matches every kind of log,
 /// `planks` every kind of planks, and so on.
 pub fn count_matching(items: &BTreeMap<String, i32>, item: &str) -> i32 {

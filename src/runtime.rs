@@ -96,6 +96,31 @@ pub fn spawn(bot: BotConfig, config: Config) -> Result<(BotLink, Handle)> {
                 }
                 Event::Packet(packet) => match &*packet {
                     ClientboundGamePacket::SetTime(p) => senses.lock().unwrap().day_time = p.day_time,
+                    ClientboundGamePacket::BlockEntityData(p) => {
+                        if matches!(
+                            p.block_entity_type,
+                            azalea::registry::builtin::BlockEntityKind::Sign
+                                | azalea::registry::builtin::BlockEntityKind::HangingSign
+                        ) {
+                            if let Some(lines) = crate::diary::extract_sign_lines(&p.tag) {
+                                crate::diary::on_sign_update(p.pos, lines);
+                            }
+                        }
+                    }
+                    ClientboundGamePacket::BlockUpdate(p) => {
+                        if p.block_state
+                            .property::<azalea::block::properties::Powered>()
+                            == Some(true)
+                        {
+                            let kind = azalea::registry::builtin::BlockKind::from(p.block_state).to_string();
+                            if kind.contains("button")
+                                || kind.contains("lever")
+                                || kind.contains("pressure_plate")
+                            {
+                                crate::diary::on_trigger_block(p.pos);
+                            }
+                        }
+                    }
                     ClientboundGamePacket::DamageEvent(p) => {
                         let me = client.minecraft_entity_by_ecs_entity(client.entity);
                         if Some(p.entity_id) == me {

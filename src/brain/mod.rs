@@ -13,6 +13,7 @@
 //! get called. The bot's outer loop (events, reflexes, executor) is ours too.
 //! It calls [`Llm::run_turn`] only when an event needs thought, never per tick.
 
+pub mod mcp;
 pub mod tools;
 
 /// Model calls made by this process, for the benchmark.
@@ -58,7 +59,7 @@ pub enum Tier {
     Strong,
 }
 
-/// One provider, two models. Cheap to clone.
+/// One provider, two models, plus optional MCP extensions. Cheap to clone.
 #[derive(Clone)]
 pub struct Llm {
     provider: Arc<dyn Provider>,
@@ -66,6 +67,7 @@ pub struct Llm {
     strong: ModelConfig,
     fallback: Option<String>,
     timeout: std::time::Duration,
+    extensions: Option<Arc<mcp::McpExtensionSource>>,
 }
 
 impl Llm {
@@ -94,6 +96,7 @@ impl Llm {
             strong: with_params(ModelConfig::new(&config.strong_model), &config.strong_params),
             fallback: config.fallback_model.clone().filter(|m| !m.is_empty()),
             timeout: DEFAULT_TURN_TIMEOUT,
+            extensions: None,
         })
     }
 }
@@ -114,6 +117,38 @@ impl Llm {
     pub fn with_timeout(mut self, timeout: std::time::Duration) -> Self {
         self.timeout = timeout;
         self
+    }
+
+    /// Attaches an `oi-kit` MCP `ExtensionSource` so turns on this `Llm`
+    /// include `ExtensionOperation` in their state machine.
+    pub fn with_extensions(mut self, extensions: Option<Arc<mcp::McpExtensionSource>>) -> Self {
+        self.extensions = extensions;
+        self
+    }
+
+    pub fn without_extensions(mut self) -> Self {
+        self.extensions = None;
+        self
+    }
+
+    pub fn provider(&self) -> Arc<dyn Provider> {
+        self.provider.clone()
+    }
+
+    pub fn model_config(&self, tier: Tier) -> ModelConfig {
+        self.model(tier).clone()
+    }
+
+    pub fn fallback_model(&self) -> Option<&str> {
+        self.fallback.as_deref()
+    }
+
+    pub fn timeout(&self) -> std::time::Duration {
+        self.timeout
+    }
+
+    pub fn extensions(&self) -> Option<Arc<mcp::McpExtensionSource>> {
+        self.extensions.clone()
     }
 
     /// The same provider with other models, for per-bot model choices.
@@ -201,6 +236,9 @@ impl Llm {
         let mut steps: Vec<Step<'_, TurnSession, Effect>> = vec![Step::Operation(Arc::new(
             ToolOperation::new().with_provider(tools),
         ))];
+        if let Some(ext) = &self.extensions {
+            steps.push(Step::Operation(Arc::new(ext.operation())));
+        }
         // After pending tool calls are answered, so the conversation stays valid.
         if let Some(steer) = steer {
             steps.push(Step::Operation(Arc::new(SteerIn(steer))));
@@ -279,7 +317,7 @@ impl Llm {
 
 /// DeepSeek models sometimes append a `<ds_safety>` classification to
 /// their text; it must never reach chat.
-fn strip_safety_tags(text: &str) -> String {
+pub(crate) fn strip_safety_tags(text: &str) -> String {
     text.split("<ds_safety>").next().unwrap_or_default().trim().to_string()
 }
 

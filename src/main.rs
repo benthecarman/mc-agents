@@ -26,6 +26,14 @@ async fn main() -> Result<()> {
         anyhow::bail!("config.toml has no [[bots]]");
     }
 
+    // Initialize shared oi-kit MCP extension hub before spawning agents.
+    let mcp_hub = mc_agents::brain::mcp::init(config.mcp.clone());
+    tokio::spawn(async move {
+        mcp_hub.warmup().await;
+    });
+    mc_agents::diary::start(config.clone());
+    mc_agents::voice::start(config.clone());
+
     let mut builder = SwarmBuilder::new()
         .set_handler(handle)
         .set_swarm_handler(swarm_handle)

@@ -13,14 +13,18 @@ azalea = "=0.15.1"
 
 # Bot brain: oi-kit (formerly goose GDK) as a library. alpha APIs move, so pin exactly.
 oi-kit-agent = "=0.1.0-alpha.16"
+oi-kit-context-management = "=0.1.0-alpha.16"
 oi-kit-provider-types = "=0.1.0-alpha.16"
-oi-kit-providers = { version = "=0.1.0-alpha.16", features = ["rustls-tls"] }
-rmcp = { version = "3.12.0", default-features = false, features = ["server", "schemars"] }
+oi-kit-providers = { version = "=0.1.0-alpha.16", features = ["rustls-tls", "live-websocket"] }
+rmcp = { version = "3.12.0", default-features = false, features = ["server", "schemars", "transport-io"] }
 
 anyhow = "1"
 async-trait = "0.1"
+futures = "0.3"
+reqwest = { version = "0.13", default-features = false, features = ["json", "query", "rustls"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+simdnbt = "0.9"
 tokio = { version = "1", features = ["full"] }
 tokio-util = "0.7"
 tracing = "0.1"
@@ -60,3 +64,7 @@ path = "src/bin/bench.rs"
 [[bin]]
 name = "improver"
 path = "src/bin/improver.rs"
+
+[[bin]]
+name = "oracle-mcp"
+path = "src/bin/oracle_mcp.rs"

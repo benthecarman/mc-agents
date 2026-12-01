@@ -90,12 +90,72 @@ pub fn names(text: &str, name: &str) -> bool {
         .any(|word| word == name)
 }
 
+/// Whether `lower` explicitly addresses all bots (`@all`, `everyone`, `everybody`, or `bots`),
+/// without false-triggering on ordinary sentences containing the word "all" (e.g. "all blue").
+pub fn addresses_everyone(lower: &str) -> bool {
+    let has_at_all = lower.split_whitespace().any(|tok| {
+        tok.trim_end_matches(|c: char| !c.is_alphanumeric() && c != '@') == "@all"
+    });
+    has_at_all
+        || ["everyone", "bots", "everybody"]
+            .iter()
+            .any(|w| lower.split(|c: char| !c.is_alphanumeric()).any(|t| t == *w))
+}
+
+static WORKER_INBOXES: std::sync::LazyLock<
+    std::sync::Mutex<HashMap<String, mpsc::UnboundedSender<BotEvent>>>,
+> = std::sync::LazyLock::new(Default::default);
+
+/// Sends a planted-sign job straight to one worker bot (case-insensitive) or `"all"`.
+/// Returns the names of the bots that received the order.
+pub fn dispatch_sign_task(
+    target: &str,
+    from: &str,
+    task: &str,
+    pos: azalea::core::position::BlockPos,
+) -> Vec<String> {
+    let map = WORKER_INBOXES.lock().unwrap();
+    let mut matched = Vec::new();
+    let lower = target.to_lowercase();
+    for (name, tx) in map.iter() {
+        if lower == "all" || name.eq_ignore_ascii_case(target) {
+            let text = format!(
+                "{name}, {task} (at sign coordinates {} {} {})",
+                pos.x, pos.y, pos.z
+            );
+            if tx
+                .send(BotEvent::Chat {
+                    from: from.to_string(),
+                    text,
+                    from_bot: false,
+                })
+                .is_ok()
+            {
+                matched.push(name.clone());
+            }
+        }
+    }
+    matched.sort();
+    matched
+}
+
+/// Returns all registered worker bot names.
+pub fn worker_names() -> Vec<String> {
+    let mut names: Vec<String> = WORKER_INBOXES.lock().unwrap().keys().cloned().collect();
+    names.sort();
+    names
+}
+
 pub fn start(body: Body, bot: BotConfig, config: Config) -> mpsc::UnboundedSender<BotEvent> {
     let (tx, rx) = mpsc::unbounded_channel();
     if bot.role == crate::config::Role::God {
         tokio::spawn(god::run(body, bot, config, tx.clone(), rx));
         return tx;
     }
+    WORKER_INBOXES
+        .lock()
+        .unwrap()
+        .insert(bot.name.clone(), tx.clone());
     let agent = match Agent::new(body, bot.clone(), config, tx.clone()) {
         Ok(agent) => agent,
         Err(e) => {
@@ -154,9 +214,11 @@ struct Agent {
 
 impl Agent {
     fn new(body: Body, bot: BotConfig, config: Config, events: mpsc::UnboundedSender<BotEvent>) -> anyhow::Result<Self> {
+        let mcp_ext = crate::brain::mcp::source_for(&bot.name, &bot.name, bot.role, false);
         let llm = Llm::from_config(&config.llm)?
             .with_models(bot.fast_model.as_deref(), bot.strong_model.as_deref())
-            .with_timeout(Duration::from_secs(config.limits.turn_timeout_secs));
+            .with_timeout(Duration::from_secs(config.limits.turn_timeout_secs))
+            .with_extensions(mcp_ext);
         let memory = Memory::open(crate::memory::base_dir(), &bot.name)?;
         let tools = tools::core_tools(body.clone());
         let library = Arc::new(SkillLibrary::default());
@@ -555,9 +617,8 @@ impl Agent {
         if from_bot {
             return mentions_me;
         }
-        let everyone = ["all", "everyone", "bots", "everybody"]
-            .iter()
-            .any(|w| lower.split(|c: char| !c.is_alphanumeric()).any(|t| t == *w));
+        // Only treat `@all` (not bare "all" in phrases like "all blue") as addressing every bot.
+        let everyone = addresses_everyone(&lower);
         // Chat that names no bot is for the people, not the bots.
         mentions_me || everyone
     }
@@ -1237,7 +1298,7 @@ fn spawn_ticker(body: Body, events: mpsc::UnboundedSender<BotEvent>) {
 
 #[cfg(test)]
 mod tests {
-    use super::names;
+    use super::{addresses_everyone, names};
 
     #[test]
     fn names_match_whole_words_only() {
@@ -1247,5 +1308,15 @@ mod tests {
         assert!(!names("that does not matter", "Mat"));
         assert!(!names("it was taken", "Ken"));
         assert!(names("Ken: hi", "Ken"));
+    }
+
+    #[test]
+    fn bare_all_does_not_address_everyone() {
+        assert!(!addresses_everyone("make it all blue"));
+        assert!(!addresses_everyone("build a wall all around it"));
+        assert!(addresses_everyone("@all come here"));
+        assert!(addresses_everyone("@all, gather wood"));
+        assert!(addresses_everyone("everyone come here"));
+        assert!(addresses_everyone("bots gather wood"));
     }
 }

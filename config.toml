@@ -19,12 +19,14 @@ fast_params = { reasoning_effort = "low" }
 [server]
 address = "localhost:25565"
 # These need console access: set MC_CONSOLE in .env (see README).
-# Real minutes per Minecraft day (vanilla 20). Shorter = dusk comes sooner.
-day_minutes = 10
-# Run once at startup. One sleeping bot skips the night; death drops items.
+# Real minutes per Minecraft day (vanilla 20; 0 = don't fast-forward time). Needs MC_CONSOLE.
+day_minutes = 0
+# Run once at startup. One sleeping bot skips the night; death drops items; permanent noon.
 on_start = [
     "gamerule players_sleeping_percentage 0",
     "gamerule keep_inventory false",
+    "gamerule advance_time false",
+    "time set noon",
 ]
 
 [limits]
@@ -148,3 +150,43 @@ role = "god"
 # Players whose commands Zeus always carries out.
 obeys = ["benthecarman"]
 personality = "Grand and theatrical, fair but easily offended. Loves a good storm."
+
+# External MCP servers managed through `oi_kit_agent::mcp::ExtensionOperation`.
+# Build the bundled zero-auth server once with `cargo build --release --bin oracle-mcp`.
+[[mcp]]
+name = "world-oracle"
+description = "Live real-world weather, Bitcoin block height/fees/price (mempool.space), and web fetch."
+cmd = "oracle-mcp"
+targets = ["god", "diary"]
+
+# Example: attach any external stdio or Streamable HTTP MCP server too:
+# [[mcp]]
+# name = "github"
+# cmd = "npx"
+# args = ["-y", "@modelcontextprotocol/server-github"]
+# env_keys = ["GITHUB_PERSONAL_ACCESS_TOKEN"]
+# targets = ["god", "diary", "Yuval"]
+
+# Haunted Diary (Tom Riddle–style): persistent oi-kit session with CompactionOperation + MCP.
+[diary]
+enabled = true
+name = "Tom's Diary"
+# Line 1 prefix on any wooden sign that wakes the haunted sign + floating parchment.
+sign_prefix = "?"
+holders = ["benthecarman"]
+
+# Voice of God: talk out loud to Zeus at http://127.0.0.1:8790
+# mode = "auto" uses oi-kit's OpenAiLiveVoiceProvider (WebRTC) when OPENAI_API_KEY is set,
+# otherwise uses local Faster-Whisper + Kokoro-82M (`voice-server/server.py`) with your [llm] model.
+[voice]
+enabled = true
+bind = "127.0.0.1:8790"
+mode = "auto"
+speaker = "benthecarman"
+# Local zero-OpenAI STT + TTS server (`uv run voice-server/server.py`):
+stt_url = "http://127.0.0.1:8791/v1/audio/transcriptions"
+tts_url = "http://127.0.0.1:8791/v1/audio/speech"
+tts_model = "kokoro"
+tts_voice = "am_onyx"
+# Optional custom endpoint for OpenAiLiveVoiceProvider (WebRTC / Realtime-compatible proxy):
+# openai_endpoint = "https://api.openai.com"

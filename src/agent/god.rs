@@ -9,12 +9,12 @@
 
 use std::{
     collections::HashMap,
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, OnceLock},
     time::{Duration, Instant},
 };
 
 use serde_json::{json, Value};
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, oneshot};
 
 use super::BotEvent;
 use crate::{
@@ -68,6 +68,43 @@ struct Challenge {
 
 type Arena = Arc<Mutex<Option<Challenge>>>;
 
+/// A voice/external prayer routed straight into Zeus's `oi-kit` turn loop.
+pub struct VoicePrayer {
+    pub from: String,
+    pub text: String,
+    pub reply: oneshot::Sender<anyhow::Result<String>>,
+}
+
+static GOD_VOICE_TX: OnceLock<mpsc::UnboundedSender<VoicePrayer>> = OnceLock::new();
+
+/// Sends a spoken command directly to Zeus and awaits Zeus's reply text.
+pub async fn ask_god(from: String, text: String) -> anyhow::Result<String> {
+    let tx = GOD_VOICE_TX
+        .get()
+        .ok_or_else(|| anyhow::anyhow!("Zeus is not connected yet"))?;
+    let (reply_tx, reply_rx) = oneshot::channel();
+    tx.send(VoicePrayer {
+        from,
+        text,
+        reply: reply_tx,
+    })
+    .map_err(|_| anyhow::anyhow!("Zeus loop stopped"))?;
+    reply_rx
+        .await
+        .map_err(|_| anyhow::anyhow!("Zeus dropped the voice prayer"))?
+}
+
+/// Formats the `/give` command that hands a player the enchanted diary Book & Quill.
+pub fn give_diary_command(player: &str, diary_name: &str) -> String {
+    let welcome = "Write on this page and click Done...\\n";
+    format!(
+        "give {player} minecraft:writable_book[\
+         minecraft:custom_name={{text:{},color:\"dark_purple\",italic:false}},\
+         minecraft:writable_book_content={{pages:[{{raw:\"{welcome}\"}}]}}]",
+        json!(diary_name)
+    )
+}
+
 pub async fn run(
     body: Body,
     bot: BotConfig,
@@ -76,10 +113,12 @@ pub async fn run(
     mut rx: mpsc::UnboundedReceiver<BotEvent>,
 ) {
     let name = bot.name.clone();
+    let mcp_ext = crate::brain::mcp::source_for(&name, &name, Role::God, false);
     let llm = match Llm::from_config(&config.llm) {
         Ok(llm) => llm
             .with_models(bot.fast_model.as_deref(), bot.strong_model.as_deref())
-            .with_timeout(Duration::from_secs(config.limits.turn_timeout_secs)),
+            .with_timeout(Duration::from_secs(config.limits.turn_timeout_secs))
+            .with_extensions(mcp_ext),
         Err(e) => {
             log::log(&name, Kind::Fail, format!("god failed to start: {e:#}"));
             return;
@@ -92,12 +131,26 @@ pub async fn run(
             None
         }
     };
+    let (voice_tx, mut voice_rx) = mpsc::unbounded_channel::<VoicePrayer>();
+    let _ = GOD_VOICE_TX.set(voice_tx);
     let mortals: Vec<String> = config.bots.iter().filter(|b| b.role == Role::Worker).map(|b| b.name.clone()).collect();
     let arena: Arena = Default::default();
-    let tools = console.as_ref().map(|c| powers(&body, c.clone(), arena.clone(), mortals.clone()));
+    let tools = console.as_ref().map(|c| {
+        powers(
+            &body,
+            c.clone(),
+            llm.clone(),
+            arena.clone(),
+            mortals.clone(),
+            config.diary.name.clone(),
+        )
+    });
     let mut thinking = false;
     // Prayers that came in while the god was thinking, oldest first.
-    let mut waiting: std::collections::VecDeque<String> = Default::default();
+    let mut waiting: std::collections::VecDeque<(String, Option<oneshot::Sender<anyhow::Result<String>>>)> =
+        Default::default();
+    let mut active_voice_reply: Option<oneshot::Sender<anyhow::Result<String>>> = None;
+    let mut active_said: Option<Arc<Mutex<Vec<String>>>> = None;
     let mut calls: (u64, u32) = (0, 0);
     let mut last_whim = Instant::now();
     let whim_every = config.limits.god_whim_secs;
@@ -114,72 +167,105 @@ pub async fn run(
         });
     }
 
-    while let Some(event) = rx.recv().await {
-        let prompt = match event {
-            BotEvent::Spawned => {
-                if let Some(console) = &console {
-                    // Gods do not starve, drown or get eaten.
-                    let _ = console.run(&format!("gamemode creative {name}")).await;
-                }
-                log::log(&name, Kind::Event, "spawned");
-                None
-            }
-            BotEvent::Chat { from, text, from_bot } => {
-                if !super::names(&text, &name) || text.starts_with(super::DEBUG_TAG) {
-                    continue;
-                }
-                if from_bot {
-                    // Bots may pray too, but not in a loop: one answer per 45 s.
-                    if last_bot_reply.is_some_and(|t: Instant| t.elapsed() < Duration::from_secs(45)) {
-                        continue;
-                    }
-                    last_bot_reply = Some(Instant::now());
-                }
+    loop {
+        let next: Option<(String, Option<oneshot::Sender<anyhow::Result<String>>>)> = tokio::select! {
+            Some(prayer) = voice_rx.recv() => {
                 body.allow_speech(Duration::from_secs(120));
-                log::log(&name, Kind::Event, format!("chat <{from}> {text}"));
-                let who = if from_bot { "The bot" } else { "The player" };
-                let master = !from_bot && bot.obeys.iter().any(|m| m.eq_ignore_ascii_case(&from));
-                let order = if master { " This is your master: carry it out." } else { "" };
-                Some(format!("{who} {from} says: \"{text}\"{order}"))
+                log::log(&name, Kind::Event, format!("voice <{}> {}", prayer.from, prayer.text));
+                let master = bot.obeys.iter().any(|m| m.eq_ignore_ascii_case(&prayer.from));
+                let order = if master { " This is your master speaking aloud: carry it out." } else { "" };
+                Some((
+                    format!("The player {} speaks aloud to you: \"{}\"{}", prayer.from, prayer.text, order),
+                    Some(prayer.reply),
+                ))
             }
-            BotEvent::Heartbeat => {
-                if let Some(console) = &console {
-                    judge(&body, console, &arena, &mortals).await;
+            maybe_event = rx.recv() => {
+                let Some(event) = maybe_event else { break };
+                match event {
+                    BotEvent::Spawned => {
+                        if let Some(console) = &console {
+                            // Gods do not starve, drown or get eaten.
+                            let _ = console.run(&format!("gamemode creative {name}")).await;
+                        }
+                        log::log(&name, Kind::Event, "spawned");
+                        None
+                    }
+                    BotEvent::Chat { from, text, from_bot } => {
+                        if !super::names(&text, &name) || text.starts_with(super::DEBUG_TAG) {
+                            continue;
+                        }
+                        if from_bot {
+                            // Bots may pray too, but not in a loop: one answer per 45 s.
+                            if last_bot_reply.is_some_and(|t: Instant| t.elapsed() < Duration::from_secs(45)) {
+                                continue;
+                            }
+                            last_bot_reply = Some(Instant::now());
+                        }
+                        body.allow_speech(Duration::from_secs(120));
+                        log::log(&name, Kind::Event, format!("chat <{from}> {text}"));
+                        let who = if from_bot { "The bot" } else { "The player" };
+                        let master = !from_bot && bot.obeys.iter().any(|m| m.eq_ignore_ascii_case(&from));
+                        let order = if master { " This is your master: carry it out." } else { "" };
+                        Some((format!("{who} {from} says: \"{text}\"{order}"), None))
+                    }
+                    BotEvent::Heartbeat => {
+                        if let Some(console) = &console {
+                            judge(&body, console, &arena, &mortals).await;
+                        }
+                        if whim_every == 0 || last_whim.elapsed() < Duration::from_secs(whim_every) || thinking {
+                            continue;
+                        }
+                        last_whim = Instant::now();
+                        Some((
+                            "No one has called on you for a while. Look at who is around and decide whether to do ONE thing \
+                             to make the world more interesting (weather, time, a gift, a scare), or nothing. Do not use say: nobody called you."
+                                .into(),
+                            None,
+                        ))
+                    }
+                    BotEvent::ThoughtDone { calls: n, text, spoke, .. } => {
+                        thinking = false;
+                        calls.1 += n as u32;
+                        let said = active_said
+                            .take()
+                            .map(|s| s.lock().unwrap().join(" "))
+                            .unwrap_or_default();
+                        let reply_text = if !said.is_empty() { said } else { text.clone() };
+                        if let Some(tx) = active_voice_reply.take() {
+                            let _ = tx.send(Ok(reply_text));
+                        }
+                        if !spoke && !text.is_empty() {
+                            let _ = body.say(&truncate(&text, 200));
+                        }
+                        waiting.pop_front()
+                    }
+                    BotEvent::ThoughtFailed { error } => {
+                        thinking = false;
+                        active_said = None;
+                        if let Some(tx) = active_voice_reply.take() {
+                            let _ = tx.send(Err(anyhow::anyhow!("{error}")));
+                        }
+                        log::log(&name, Kind::Fail, format!("thinking failed: {error}"));
+                        waiting.pop_front()
+                    }
+                    _ => None,
                 }
-                if whim_every == 0 || last_whim.elapsed() < Duration::from_secs(whim_every) || thinking {
-                    continue;
-                }
-                last_whim = Instant::now();
-                Some(
-                    "No one has called on you for a while. Look at who is around and decide whether to do ONE thing \
-                     to make the world more interesting (weather, time, a gift, a scare), or nothing. Do not use say: nobody called you."
-                        .into(),
-                )
             }
-            BotEvent::ThoughtDone { calls: n, text, spoke, .. } => {
-                thinking = false;
-                calls.1 += n as u32;
-                if !spoke && !text.is_empty() {
-                    let _ = body.say(&truncate(&text, 200));
-                }
-                waiting.pop_front()
-            }
-            BotEvent::ThoughtFailed { error } => {
-                thinking = false;
-                log::log(&name, Kind::Fail, format!("thinking failed: {error}"));
-                waiting.pop_front()
-            }
-            _ => None,
         };
-        let Some(prompt) = prompt else { continue };
+        let Some((prompt, voice_reply)) = next else { continue };
         let Some(tools) = &tools else {
             body.allow_speech(Duration::from_secs(5));
             let _ = body.say("I have no power here. (Set MC_CONSOLE.)");
+            if let Some(tx) = voice_reply {
+                let _ = tx.send(Err(anyhow::anyhow!("MC_CONSOLE is not set")));
+            }
             continue;
         };
         if thinking {
             if waiting.len() < 5 {
-                waiting.push_back(prompt);
+                waiting.push_back((prompt, voice_reply));
+            } else if let Some(tx) = voice_reply {
+                let _ = tx.send(Err(anyhow::anyhow!("Zeus is overwhelmed with prayers")));
             }
             continue;
         }
@@ -189,10 +275,16 @@ pub async fn run(
         }
         if calls.1 >= config.limits.llm_calls_per_day {
             log::log(&name, Kind::Llm, "daily model-call budget spent");
+            if let Some(tx) = voice_reply {
+                let _ = tx.send(Err(anyhow::anyhow!("Zeus's daily model-call budget is spent")));
+            }
             continue;
         }
         thinking = true;
-        think(&llm, &body, &bot, &config, tools.clone(), prompt, events.clone());
+        active_voice_reply = voice_reply;
+        let said_buf = Arc::new(Mutex::new(Vec::new()));
+        active_said = Some(said_buf.clone());
+        think(&llm, &body, &bot, &config, tools.clone(), prompt, events.clone(), said_buf);
     }
 }
 
@@ -204,13 +296,17 @@ fn think(
     tools: Arc<ToolSet>,
     prompt: String,
     events: mpsc::UnboundedSender<BotEvent>,
+    said_buf: Arc<Mutex<Vec<String>>>,
 ) {
     let spoke = Arc::new(std::sync::atomic::AtomicBool::new(false));
     {
         let spoke = spoke.clone();
-        tools.set_observer(Arc::new(move |name, _, result| {
+        tools.set_observer(Arc::new(move |name, args, result| {
             if name == "say" && result.is_ok() {
                 spoke.store(true, std::sync::atomic::Ordering::SeqCst);
+                if let Some(t) = args["text"].as_str() {
+                    said_buf.lock().unwrap().push(t.to_string());
+                }
             }
         }));
     }
@@ -223,11 +319,18 @@ fn think(
     let system = format!(
         "You are {name}, the god of this Minecraft world. Personality: {personality}\n\
          You do not live in the world; you rule it with your powers: set_weather, set_time, smite (lightning), \
-         teleport, give, spawn_mob, kill_mobs (never players), start_challenge (a race between the bots that you judge automatically). players lists who is online and where. say speaks in chat (under 20 words, in character).\n\
+         teleport, give, give_diary (bestows the enchanted Book & Quill that writes back), build_structure \
+         (conjures ANY new custom Minecraft structure directly in front of a player), edit_structure \
+         (modifies, resizes, adds to, or restyles the player's last built structure in place — use this for \
+         follow-ups like 'make it bigger', 'add a moat', 'give it a purple roof'), spawn_mob, kill_mobs (never players), \
+         start_challenge (a race between the bots that you judge automatically). players lists who is online and where. \
+         You also have external MCP oracle tools (such as real-world weather, Bitcoin stats, or web lookup) — use them when asked \
+         about the outside world (for example, fetch a city's weather and then call set_weather to match it!). \
+         say speaks in chat (under 25 words, in character).\n\
          The bots here are mortals with their own memories: {mortals}. They save memory only by sleeping at night \
          and lose unsaved memory when they die, so night and lightning are high stakes for them.\n\
          {masters}\
-         Rules: do what other players ask when it is reasonable. Use at most 2 powers per turn. Unless your master \
+         Rules: do what other players ask when it is reasonable. Use at most 3 powers per turn (including MCP lookups). Unless your master \
          orders it, smite only someone who asked for it, insulted you, or truly deserves it, and say why. \
          During a challenge you never hand out prizes yourself: the judge checks inventories and pays the winner. \
          Always say what you did.",
@@ -282,7 +385,14 @@ fn think(
 }
 
 /// The god's tools. Each one fills a fixed command template.
-fn powers(body: &Body, console: Arc<Console>, arena: Arena, mortals: Vec<String>) -> Arc<ToolSet> {
+fn powers(
+    body: &Body,
+    console: Arc<Console>,
+    llm: Llm,
+    arena: Arena,
+    mortals: Vec<String>,
+    diary_name: String,
+) -> Arc<ToolSet> {
     let set = ToolSet::new();
     macro_rules! power {
         ($name:expr, $desc:expr, $schema:expr, |$b:ident, $a:ident| $make:expr) => {{
@@ -406,6 +516,105 @@ fn powers(body: &Body, console: Arc<Console>, arena: Arena, mortals: Vec<String>
             Ok::<_, String>((format!("give {player} minecraft:{item} {count}"), format!("gave {player} {count} {item}")))
         }
     );
+    {
+        let (body, console, diary_name) = (body.clone(), console.clone(), diary_name.clone());
+        set.register(ToolDef::new(
+            "give_diary",
+            "Bestow the enchanted haunted diary (Book & Quill that writes back when written in) upon a player.",
+            object_schema(&[("player", "string", "online player")]),
+            move |a| {
+                let (body, console, diary_name) = (body.clone(), console.clone(), diary_name.clone());
+                async move {
+                    let player = online_player(&body, a["player"].as_str().unwrap_or_default())?;
+                    crate::diary::watch_player(&player);
+                    let command = give_diary_command(&player, &diary_name);
+                    log::log(&body.name, Kind::Tool, format!("/{command}"));
+                    let reply = console
+                        .run(&command)
+                        .await
+                        .map_err(|e| format!("the console failed: {e:#}"))?;
+                    let done = format!("bestowed '{diary_name}' upon {player}");
+                    Ok(if reply.is_empty() {
+                        done
+                    } else {
+                        format!("{done} ({})", truncate(&reply, 120))
+                    })
+                }
+            },
+        ));
+    }
+    {
+        let (body, console, llm) = (body.clone(), console.clone(), llm.clone());
+        set.register(ToolDef::new(
+            "build_structure",
+            "Conjure ANY custom Minecraft structure (castle, wizard tower, lighthouse, pirate ship, temple, statue, \
+             cottage, bridge, etc.) directly in front of where a player is looking, designed via oi-kit FinalOutputOperation.",
+            object_schema(&[
+                ("player", "string", "online player to build in front of"),
+                (
+                    "description",
+                    "string",
+                    "what to build, including style/materials/details from the player's request",
+                ),
+            ]),
+            move |a| {
+                let (body, console, llm) = (body.clone(), console.clone(), llm.clone());
+                async move {
+                    let player = online_player(&body, a["player"].as_str().unwrap_or_default())?;
+                    let desc = a["description"].as_str().unwrap_or("").trim().to_string();
+                    if desc.is_empty() {
+                        return Err("description must not be empty".into());
+                    }
+                    let fallback_pos = {
+                        let p = body.position();
+                        Some((p.x, p.y, p.z))
+                    };
+                    log::log(&body.name, Kind::Tool, format!("build_structure for {player}: {desc}"));
+                    let res = crate::architect::design_and_build(&llm, console.clone(), &player, &desc, fallback_pos)
+                        .await
+                        .map_err(|e| format!("could not build structure: {e:#}"));
+                    body.allow_speech(Duration::from_secs(120));
+                    res
+                }
+            },
+        ));
+    }
+    {
+        let (body, console, llm) = (body.clone(), console.clone(), llm.clone());
+        set.register(ToolDef::new(
+            "edit_structure",
+            "Modify, resize, add to, or restyle the last structure you built for a player at the exact same spot \
+             (e.g. 'make it bigger', 'add a moat and lanterns', 'swap the roof to purple stained glass').",
+            object_schema(&[
+                ("player", "string", "online player whose last build to modify"),
+                (
+                    "instructions",
+                    "string",
+                    "what to change, add, resize, or restyle on the previous build",
+                ),
+            ]),
+            move |a| {
+                let (body, console, llm) = (body.clone(), console.clone(), llm.clone());
+                async move {
+                    let player = online_player(&body, a["player"].as_str().unwrap_or_default())?;
+                    let instructions = a["instructions"].as_str().unwrap_or("").trim().to_string();
+                    if instructions.is_empty() {
+                        return Err("instructions must not be empty".into());
+                    }
+                    log::log(
+                        &body.name,
+                        Kind::Tool,
+                        format!("edit_structure for {player}: {instructions}"),
+                    );
+                    let res = crate::architect::edit_last_build(&llm, console.clone(), &player, &instructions)
+                        .await
+                        .map_err(|e| format!("could not edit structure: {e:#}"));
+                    body.allow_speech(Duration::from_secs(120));
+                    res
+                }
+            },
+        ));
+    }
     {
         let (body, console) = (body.clone(), console.clone());
         set.register(ToolDef::new(
